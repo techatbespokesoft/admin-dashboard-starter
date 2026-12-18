@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin dashboard</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="nav" id="nav">
+      <div class="brand"><span class="mark" aria-hidden="true"></span>Starter</div>
+      <nav>
+        <a href="#/overview" data-route="overview">Overview</a>
+        <a href="#/campaigns" data-route="campaigns">Campaigns</a>
+        <a href="#/users" data-route="users">Users</a>
+        <a href="#/settings" data-route="settings">Settings</a>
+      </nav>
+      <p class="nav-foot">Fake data. Replace <code>src/data.mjs</code> with your API.</p>
+    </aside>
+    <div class="main">
+      <header class="top">
+        <button class="menu btn ghost" id="menu" aria-label="Open menu" aria-expanded="false">Menu</button>
+        <h1 id="title">Overview</h1>
+        <label class="range">Period
+          <select id="days">
+            <option value="7">7 days</option>
+            <option value="30" selected>30 days</option>
+            <option value="45">45 days</option>
+          </select>
+        </label>
+      </header>
+      <main id="view" tabindex="-1"></main>
+    </div>
+  </div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
