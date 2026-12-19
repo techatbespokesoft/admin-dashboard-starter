@@ -66,7 +66,10 @@ body {
 
 .top h1 { margin: 0; font-size: 20px; font-weight: 600; flex: 1; }
 .menu { display: none; }
-.range { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.range { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; font-size: 13px; color: var(--muted); }
+.range label { display: flex; align-items: center; gap: 8px; }
+.range-error { flex-basis: 100%; margin: 0; text-align: right; color: var(--danger); font-weight: 600; }
+input[aria-invalid] { border-color: var(--danger); }
 
 select, input {
   padding: 7px 10px;
@@ -197,6 +200,11 @@ a.btn { display: inline-block; text-decoration: none; }
   .nav.open { transform: none; }
   .menu { display: inline-block; padding: 6px 12px; }
   .top { padding: 14px 16px; flex-wrap: wrap; }
+  .range { order: 1; flex-basis: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+  .range label { display: grid; gap: 4px; }
+  .range .preset, .range-error { grid-column: 1 / -1; }
+  .range-error { text-align: left; }
+  .range input, .range select { width: 100%; min-width: 0; }
   #view { padding: 16px; }
   .kpi .value { font-size: 22px; }
 }

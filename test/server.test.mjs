@@ -1,6 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "../src/server.mjs";
+import { generate } from "../src/data.mjs";
 
 let server;
 let base;
@@ -141,6 +142,59 @@ test("campaign CSV export applies filter and sort, and escapes cells", async () 
     assert.equal(lines[2], "C2,'=cmd|calc,Meta,paused,900,20000,50,1,0.0025,45,900");
     assert.equal(lines[3], "");
     assert.equal(lines.length, 4);
+  } finally {
+    app.close();
+  }
+});
+
+test("range reports the data bounds and the longest custom span", async () => {
+  assert.deepEqual(await (await get("/api/range")).json(), { start: "2026-11-03", end: "2027-01-31", maxDays: 366 });
+});
+
+test("every data route accepts from and to", async () => {
+  const q = "from=2027-01-10&to=2027-01-16";
+  const s = await (await get(`/api/summary?${q}`)).json();
+  assert.deepEqual([s.from, s.to, s.days, s.previousFrom, s.previousTo], ["2027-01-10", "2027-01-16", 7, "2027-01-03", "2027-01-09"]);
+  const series = await (await get(`/api/series?${q}`)).json();
+  assert.deepEqual([series.length, series[0].date, series.at(-1).date], [7, "2027-01-10", "2027-01-16"]);
+  assert.equal((await get(`/api/platforms?${q}`)).status, 200);
+  const table = await (await get(`/api/campaigns?${q}&size=100`)).json();
+  const spend = table.items.reduce((a, c) => a + c.spend, 0);
+  assert.equal(Math.round(spend), Math.round(s.current.spend));
+  const csv = await get(`/api/campaigns.csv?${q}`, "viewer");
+  assert.equal(csv.status, 200);
+  assert.match(csv.headers.get("content-disposition"), /filename="campaigns-2027-01-10_2027-01-16\.csv"/);
+});
+
+test("bad ranges are refused with 400 on every data route", async () => {
+  const bad = [
+    "from=2027-01-10",
+    "to=2027-01-10",
+    "from=2027-01-10&to=",
+    "from=2027-02-30&to=2027-03-01",
+    "from=10/01/2027&to=2027-01-16",
+    "from=2027-01-16&to=2027-01-10",
+    "from=2026-01-01&to=2027-01-10",
+    "from=2027-01-10&to=2027-02-01",
+  ];
+  for (const route of ["summary", "series", "platforms", "campaigns", "campaigns.csv"]) {
+    for (const q of bad) {
+      const res = await get(`/api/${route}?${q}`);
+      assert.equal(res.status, 400, `${route}?${q}`);
+      assert.match((await res.json()).error, /from|range/);
+    }
+  }
+});
+
+test("a range longer than the maximum span is refused", async () => {
+  const app = createApp(generate({ days: 400, campaigns: 2, users: 1 }), { secret: "test-secret" });
+  await new Promise((ok) => app.listen(0, ok));
+  try {
+    const url = (q) => fetch(`http://localhost:${app.address().port}/api/summary?${q}`, { headers: { cookie: cookies.admin } });
+    assert.equal((await url("from=2026-01-31&to=2027-01-31")).status, 200);
+    const res = await url("from=2026-01-30&to=2027-01-31");
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /366 days/);
   } finally {
     app.close();
   }

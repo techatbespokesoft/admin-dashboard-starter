@@ -26,13 +26,19 @@
       <header class="top">
         <button class="menu btn ghost" id="menu" aria-label="Open menu" aria-expanded="false">Menu</button>
         <h1 id="title">Overview</h1>
-        <label class="range">Period
-          <select id="days">
-            <option value="7">7 days</option>
-            <option value="30" selected>30 days</option>
-            <option value="45">45 days</option>
-          </select>
-        </label>
+        <div class="range" id="range">
+          <label class="preset">Period
+            <select id="days">
+              <option value="7">7 days</option>
+              <option value="30" selected>30 days</option>
+              <option value="45">45 days</option>
+              <option value="custom" hidden>Custom</option>
+            </select>
+          </label>
+          <label>From <input type="date" id="from" aria-describedby="range-error"></label>
+          <label>To <input type="date" id="to" aria-describedby="range-error"></label>
+          <p class="range-error" id="range-error" role="alert" hidden></p>
+        </div>
       </header>
       <main id="view" tabindex="-1"></main>
     </div>

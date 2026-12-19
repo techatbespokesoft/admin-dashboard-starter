@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { generate } from "./data.mjs";
-import { summary, series, byPlatform, campaignTable } from "./metrics.mjs";
+import { summary, series, byPlatform, campaignTable, checkRange, firstDate, lastDate } from "./metrics.mjs";
 import { toCsv } from "./csv.mjs";
 import { COOKIE, demoUsers, parseCookies, readSession, safeNext, sessionCookie, sessionSecret, signSession, verifyPassword } from "./auth.mjs";
 
@@ -30,9 +30,12 @@ const CSV_COLUMNS = [
   ["cpa", "CPA", (c) => Number(c.cpa.toFixed(2))],
 ];
 
+/** Longest custom range, in days, that the API accepts. */
+export const MAX_RANGE_DAYS = 366;
+
 /** Filter and sort parameters shared by the JSON and CSV campaign routes. */
-const tableQuery = (q) => ({
-  days: int(q.get("days"), 30, 1, 90),
+const tableQuery = (q, period) => ({
+  ...period,
   q: q.get("q") || "",
   platform: q.get("platform") || "",
   sort: q.get("sort") || "spend",
@@ -40,7 +43,7 @@ const tableQuery = (q) => ({
 });
 
 const CURRENCIES = ["VND", "USD", "SGD"];
-const PUBLIC_PATHS = new Set(["/signin", "/signin.js", "/styles.css"]);
+const PUBLIC_PATHS = new Set(["/signin", "/signin.js", "/styles.css", "/theme.js"]);
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -48,6 +51,22 @@ class HttpError extends Error {
     this.status = status;
   }
 }
+
+/**
+ * The reporting period of a request: `from` and `to` (both, validated, 400 on bad input) or
+ * `days` (clamped to 1..maxDays) when neither is given.
+ */
+function periodQuery(q, bounds, maxDays) {
+  const from = q.get("from");
+  const to = q.get("to");
+  if (from === null && to === null) return { days: int(q.get("days"), 30, 1, maxDays) };
+  const error = checkRange(from, to, { ...bounds, maxDays: MAX_RANGE_DAYS });
+  if (error) throw new HttpError(400, error);
+  return { from, to };
+}
+
+/** Metrics functions take a number of days or a `{from, to}` range. */
+const periodArg = (p) => (p.from ? { from: p.from, to: p.to } : p.days);
 
 async function readBody(req, limit = 16 * 1024) {
   const chunks = [];
@@ -89,21 +108,26 @@ export function createApp(data = generate(), { secret = sessionSecret(), users =
     if (user.role !== "admin") throw new HttpError(403, "admin role required");
   };
 
+  const bounds = { start: firstDate(data.daily), end: lastDate(data.daily) };
+  const period = (q, maxDays = 90) => periodQuery(q, bounds, maxDays);
+
   const csv = {
     "/api/campaigns.csv": (q) => {
-      const query = tableQuery(q);
+      const query = tableQuery(q, period(q));
       const all = campaignTable(data.campaigns, data.daily, { ...query, page: 1, size: Math.max(1, data.campaigns.length) });
-      return { body: toCsv(all.items, CSV_COLUMNS), filename: `campaigns-${query.days}d.csv` };
+      const label = query.from ? `${query.from}_${query.to}` : `${query.days}d`;
+      return { body: toCsv(all.items, CSV_COLUMNS), filename: `campaigns-${label}.csv` };
     },
   };
 
   const routes = {
-    "GET /api/summary": (q) => summary(data.daily, int(q.get("days"), 30, 1, 45)),
-    "GET /api/series": (q) => series(data.daily, int(q.get("days"), 30, 1, 90)),
-    "GET /api/platforms": (q) => byPlatform(data.daily, int(q.get("days"), 30, 1, 90)),
+    "GET /api/range": () => ({ ...bounds, maxDays: MAX_RANGE_DAYS }),
+    "GET /api/summary": (q) => summary(data.daily, periodArg(period(q, 45))),
+    "GET /api/series": (q) => series(data.daily, periodArg(period(q))),
+    "GET /api/platforms": (q) => byPlatform(data.daily, periodArg(period(q))),
     "GET /api/campaigns": (q) =>
       campaignTable(data.campaigns, data.daily, {
-        ...tableQuery(q),
+        ...tableQuery(q, period(q)),
         page: int(q.get("page"), 1, 1, 1000),
         size: int(q.get("size"), 10, 1, 100),
       }),

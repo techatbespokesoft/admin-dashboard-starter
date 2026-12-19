@@ -2,7 +2,28 @@
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const view = $("#view");
-const state = { me: null, days: Number(localStorage.getItem("days") || 30), table: { q: "", platform: "", sort: "spend", dir: "desc", page: 1 } };
+const PRESETS = [7, 30, 45];
+const state = { me: null, bounds: null, period: loadPeriod(), table: { q: "", platform: "", sort: "spend", dir: "desc", page: 1 } };
+
+/** The period is `{days}` (a preset) or `{from, to}` (a custom range), kept per browser. */
+function loadPeriod() {
+  try {
+    const p = JSON.parse(localStorage.getItem("period") || "null");
+    if (p && PRESETS.includes(p.days)) return { days: p.days };
+    if (p && typeof p.from === "string" && typeof p.to === "string") return { from: p.from, to: p.to };
+  } catch {
+    // ignore a malformed value
+  }
+  const days = Number(localStorage.getItem("days"));
+  return { days: PRESETS.includes(days) ? days : 30 };
+}
+
+function savePeriod(period) {
+  state.period = period;
+  localStorage.setItem("period", JSON.stringify(period));
+}
+
+const periodParams = () => (state.period.from ? { from: state.period.from, to: state.period.to } : { days: state.period.days });
 
 const nf = new Intl.NumberFormat("en-US");
 const fmt = {
@@ -33,7 +54,47 @@ async function request(path, init) {
   return res.json();
 }
 
-const api = (path, params = {}) => request(`/api/${path}?${new URLSearchParams({ days: state.days, ...params })}`);
+const api = (path, params = {}) => request(`/api/${path}?${new URLSearchParams({ ...periodParams(), ...params })}`);
+
+// ---------- date range
+
+const DAY = 86400000;
+const shiftDate = (iso, days) => new Date(Date.parse(`${iso}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10);
+const spanDays = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY) + 1;
+
+/** Same rules as the server: both dates, start on or before end, inside the data, at most maxDays. */
+function rangeError(from, to, { start, end, maxDays }) {
+  if (!from || !to) return "Choose a start and an end date.";
+  if (from > to) return "The start date must be on or before the end date.";
+  if (spanDays(from, to) > maxDays) return `The range can span at most ${maxDays} days.`;
+  if (from < start || to > end) return `Data covers ${start} to ${end}.`;
+  return "";
+}
+
+/** Shows the current period in the selector and the two date inputs. */
+function showPeriod() {
+  const { from, to } = state.period.from ? state.period : { to: state.bounds.end, from: shiftDate(state.bounds.end, -(state.period.days - 1)) };
+  $("#days").value = state.period.from ? "custom" : String(state.period.days);
+  $("#from").value = from;
+  $("#to").value = to;
+  setRangeError("");
+}
+
+function setRangeError(message) {
+  $("#range-error").textContent = message;
+  $("#range-error").hidden = !message;
+  for (const id of ["#from", "#to"]) $(id).toggleAttribute("aria-invalid", Boolean(message));
+}
+
+function onDates() {
+  const from = $("#from").value;
+  const to = $("#to").value;
+  const error = rangeError(from, to, state.bounds);
+  if (error) return setRangeError(error);
+  savePeriod({ from, to });
+  showPeriod();
+  render();
+}
 
 // ---------- charts
 
@@ -97,7 +158,8 @@ const pages = {
     ]);
     const kpi = (label, value, d, goodWhenUp = true) => {
       const cls = d === null || Math.abs(d) < 0.005 ? "flat" : (d > 0) === goodWhenUp ? "up" : "down";
-      return `<div class="card kpi"><div class="label">${label}</div><div class="value">${value}</div><div class="delta ${cls}">${fmt.delta(d)} vs previous ${s.days} days</div></div>`;
+      const vs = s.comparable ? `${fmt.delta(d)} vs previous ${s.days} days` : `No data for the previous ${s.days} days`;
+      return `<div class="card kpi"><div class="label">${label}</div><div class="value">${value}</div><div class="delta ${cls}">${vs}</div></div>`;
     };
     view.innerHTML = `
       <section class="kpis">
@@ -126,7 +188,7 @@ const pages = {
           <select id="platform" aria-label="Platform">
             ${["", "Meta", "TikTok", "Google", "YouTube"].map((p) => `<option value="${p}" ${p === t.platform ? "selected" : ""}>${p || "All platforms"}</option>`).join("")}
           </select>
-          <a class="btn ghost" id="export" href="/api/campaigns.csv?${new URLSearchParams({ days: state.days, q: t.q, platform: t.platform, sort: t.sort, dir: t.dir })}" download>Export CSV</a>
+          <a class="btn ghost" id="export" href="/api/campaigns.csv?${new URLSearchParams({ ...periodParams(), q: t.q, platform: t.platform, sort: t.sort, dir: t.dir })}" download>Export CSV</a>
         </div>
         ${campaignRows(data.items, true)}
         <div class="pager">
@@ -237,7 +299,10 @@ async function render() {
 }
 
 async function start() {
-  state.me = await request("/api/me");
+  [state.me, state.bounds] = await Promise.all([request("/api/me"), request("/api/range")]);
+  for (const id of ["#from", "#to"]) Object.assign($(id), { min: state.bounds.start, max: state.bounds.end });
+  if (state.period.from && rangeError(state.period.from, state.period.to, state.bounds)) savePeriod({ days: 30 });
+  showPeriod();
   $("#who-name").textContent = state.me.name;
   $("#who-role").textContent = state.me.role;
   $("#who").hidden = false;
@@ -245,12 +310,14 @@ async function start() {
   await render();
 }
 
-$("#days").value = String(state.days);
 $("#days").addEventListener("change", (e) => {
-  state.days = Number(e.target.value);
-  localStorage.setItem("days", state.days);
+  if (e.target.value === "custom") return;
+  savePeriod({ days: Number(e.target.value) });
+  showPeriod();
   render();
 });
+$("#from").addEventListener("change", onDates);
+$("#to").addEventListener("change", onDates);
 $("#menu").addEventListener("click", () => {
   const open = $("#nav").classList.toggle("open");
   $("#menu").setAttribute("aria-expanded", String(open));
