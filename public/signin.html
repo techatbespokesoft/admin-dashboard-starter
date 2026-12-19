@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · Admin dashboard</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="auth">
+  <main class="card auth-card">
+    <div class="brand"><span class="mark" aria-hidden="true"></span>Starter</div>
+    <h1>Sign in</h1>
+    <p class="error" id="error" role="alert" hidden>Wrong username or password.</p>
+    <form class="form" method="post" action="/api/signin">
+      <input type="hidden" name="next" id="next" value="/">
+      <label>Username<input name="username" autocomplete="username" required autofocus></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+      <div><button class="btn">Sign in</button></div>
+    </form>
+    <p class="hint">Demo accounts: <code>admin</code> / <code>admin-demo</code> and <code>viewer</code> / <code>viewer-demo</code>.</p>
+  </main>
+  <script type="module" src="/signin.js"></script>
+</body>
+</html>

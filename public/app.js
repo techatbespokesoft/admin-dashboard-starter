@@ -2,7 +2,7 @@
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const view = $("#view");
-const state = { days: Number(localStorage.getItem("days") || 30), table: { q: "", platform: "", sort: "spend", dir: "desc", page: 1 } };
+const state = { me: null, days: Number(localStorage.getItem("days") || 30), table: { q: "", platform: "", sort: "spend", dir: "desc", page: 1 } };
 
 const nf = new Intl.NumberFormat("en-US");
 const fmt = {
@@ -16,12 +16,24 @@ function esc(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 
-async function api(path, params = {}) {
-  const qs = new URLSearchParams({ days: state.days, ...params });
-  const res = await fetch(`/api/${path}?${qs}`);
-  if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+class ApiError extends Error {
+  constructor(path, status) {
+    super(`${path}: HTTP ${status}`);
+    this.status = status;
+  }
+}
+
+async function request(path, init) {
+  const res = await fetch(path, init);
+  if (res.status === 401) {
+    location.href = `/signin?next=${encodeURIComponent(location.pathname)}`;
+    throw new ApiError(path, 401);
+  }
+  if (!res.ok) throw new ApiError(path, res.status);
   return res.json();
 }
+
+const api = (path, params = {}) => request(`/api/${path}?${new URLSearchParams({ days: state.days, ...params })}`);
 
 // ---------- charts
 
@@ -165,18 +177,31 @@ const pages = {
   },
 
   async settings() {
-    const saved = JSON.parse(localStorage.getItem("settings") || '{"org":"Sample company","currency":"VND","budget":"150000000"}');
+    if (state.me.role !== "admin") {
+      view.innerHTML = `<section class="card empty">Settings need the admin role.</section>`;
+      return;
+    }
+    const saved = await request("/api/settings");
     view.innerHTML = `<section class="card"><h2>Workspace settings</h2>
       <form class="form" id="settings">
         <label>Organization name<input name="org" required value="${esc(saved.org)}"></label>
         <label>Currency<select name="currency">${["VND", "USD", "SGD"].map((c) => `<option ${c === saved.currency ? "selected" : ""}>${c}</option>`).join("")}</select></label>
         <label>Monthly budget<input name="budget" type="number" min="0" step="1000" value="${esc(saved.budget)}"></label>
-        <div><button class="btn">Save</button> <span class="saved" id="ok" hidden>Saved in this browser.</span></div>
+        <div><button class="btn">Save</button> <span class="saved" id="ok" role="status"></span></div>
       </form></section>`;
-    $("#settings").addEventListener("submit", (e) => {
+    $("#settings").addEventListener("submit", async (e) => {
       e.preventDefault();
-      localStorage.setItem("settings", JSON.stringify(Object.fromEntries(new FormData(e.target))));
-      $("#ok").hidden = false;
+      const ok = $("#ok");
+      try {
+        await request("/api/settings", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(Object.fromEntries(new FormData(e.target))),
+        });
+        ok.textContent = "Saved.";
+      } catch (err) {
+        ok.textContent = `Not saved: ${err.message}`;
+      }
     });
   },
 };
@@ -206,8 +231,18 @@ async function render() {
   try {
     await pages[page]();
   } catch (err) {
+    if (err.status === 401) return;
     view.innerHTML = `<p class="card empty">Could not load data: ${esc(err.message)}</p>`;
   }
+}
+
+async function start() {
+  state.me = await request("/api/me");
+  $("#who-name").textContent = state.me.name;
+  $("#who-role").textContent = state.me.role;
+  $("#who").hidden = false;
+  if (state.me.role !== "admin") $('[data-route="settings"]').hidden = true;
+  await render();
 }
 
 $("#days").value = String(state.days);
@@ -227,4 +262,6 @@ window.addEventListener("hashchange", () => {
   render();
   view.focus();
 });
-render();
+start().catch((err) => {
+  if (err.status !== 401) view.innerHTML = `<p class="card empty">Could not load data: ${esc(err.message)}</p>`;
+});

@@ -13,6 +13,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 
 body {
   margin: 0;
@@ -161,6 +162,20 @@ a.btn { display: inline-block; text-decoration: none; }
 .form label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
 .saved { font-size: 13px; color: var(--ok); }
 .empty { padding: 24px; text-align: center; color: var(--muted); }
+
+.who { display: grid; gap: 8px; margin-top: auto; padding: 0 8px; font-size: 13px; color: #cfe0e0; }
+.who .role { color: #8fa5a6; }
+.who .btn { justify-self: start; padding: 4px 12px; color: #eef4f4; border-color: rgb(255 255 255 / 20%); font-size: 13px; }
+.who + .nav-foot { margin-top: 0; }
+
+.auth { display: grid; place-items: center; min-height: 100vh; padding: 16px; }
+.auth-card { width: 100%; max-width: 400px; display: grid; gap: 16px; }
+.auth-card .brand { padding: 0; }
+.auth-card h1 { margin: 0; font-size: 22px; font-weight: 600; }
+.auth-card p { margin: 0; }
+.auth-card .form { max-width: none; }
+.error { padding: 8px 12px; border-radius: 10px; background: #fbe4e2; color: var(--danger); font-size: 14px; }
+.hint { font-size: 13px; color: var(--muted); }
 
 @media (width <= 960px) {
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }

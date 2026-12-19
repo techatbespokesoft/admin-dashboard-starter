@@ -4,24 +4,41 @@ import { createApp } from "../src/server.mjs";
 
 let server;
 let base;
+const cookies = {};
+
+const signIn = async (username, password, next = "/") => {
+  const res = await fetch(`${base}/api/signin`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ username, password, next }),
+    redirect: "manual",
+  });
+  return res;
+};
+
+const cookieOf = (res) => (res.headers.get("set-cookie") || "").split(";")[0];
 
 before(async () => {
-  server = createApp();
+  server = createApp(undefined, { secret: "test-secret" });
   await new Promise((ok) => server.listen(0, ok));
   base = `http://localhost:${server.address().port}`;
+  cookies.admin = cookieOf(await signIn("admin", "admin-demo"));
+  cookies.viewer = cookieOf(await signIn("viewer", "viewer-demo"));
 });
 
 after(() => server.close());
 
-test("serves the app shell", async () => {
-  const res = await fetch(`${base}/`);
+const get = (path, as = "admin", init = {}) => fetch(`${base}${path}`, { redirect: "manual", ...init, headers: { cookie: cookies[as] || "", ...init.headers } });
+
+test("serves the app shell to a signed-in user", async () => {
+  const res = await get("/");
   assert.equal(res.status, 200);
   assert.match(await res.text(), /<main id="view"/);
 });
 
-test("summary, series, platforms, campaigns and users respond with JSON", async () => {
-  for (const path of ["summary", "series?days=7", "platforms", "campaigns?q=1&sort=cpm&dir=asc", "users"]) {
-    const res = await fetch(`${base}/api/${path}`);
+test("summary, series, platforms, campaigns, users and me respond with JSON", async () => {
+  for (const path of ["summary", "series?days=7", "platforms", "campaigns?q=1&sort=cpm&dir=asc", "users", "me"]) {
+    const res = await get(`/api/${path}`);
     assert.equal(res.status, 200, path);
     assert.match(res.headers.get("content-type"), /json/);
     await res.json();
@@ -29,14 +46,70 @@ test("summary, series, platforms, campaigns and users respond with JSON", async 
 });
 
 test("days are clamped to the supported range", async () => {
-  const s = await (await fetch(`${base}/api/series?days=9999`)).json();
+  const s = await (await get("/api/series?days=9999")).json();
   assert.equal(s.length, 90);
 });
 
 test("unknown API paths are 404 and path traversal is refused", async () => {
-  assert.equal((await fetch(`${base}/api/nope`)).status, 404);
-  const res = await fetch(`${base}/..%2fpackage.json`);
+  assert.equal((await get("/api/nope")).status, 404);
+  assert.equal((await get("/api/__proto__")).status, 404);
+  const res = await get("/..%2fpackage.json");
   assert.notEqual(res.status, 200);
+});
+
+test("sign-in sets an HttpOnly SameSite=Lax cookie and returns to the requested page", async () => {
+  const res = await signIn("admin", "admin-demo", "/#/campaigns");
+  assert.equal(res.status, 303);
+  assert.equal(res.headers.get("location"), "/#/campaigns");
+  assert.match(res.headers.get("set-cookie"), /^session=[^;]+; Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+$/);
+});
+
+test("wrong password and off-site next are refused", async () => {
+  const bad = await signIn("admin", "nope");
+  assert.equal(bad.status, 303);
+  assert.match(bad.headers.get("location"), /^\/signin\?error=1/);
+  assert.equal(bad.headers.get("set-cookie"), null);
+  const offsite = await signIn("admin", "admin-demo", "//example.com/");
+  assert.equal(offsite.headers.get("location"), "/");
+});
+
+test("unauthenticated pages redirect to sign-in and the API returns 401", async () => {
+  const page = await get("/", "nobody");
+  assert.equal(page.status, 303);
+  assert.equal(page.headers.get("location"), "/signin?next=%2F");
+  assert.equal((await get("/app.js", "nobody")).status, 303);
+  const apiRes = await get("/api/summary", "nobody");
+  assert.equal(apiRes.status, 401);
+  assert.deepEqual(await apiRes.json(), { error: "sign in required" });
+  assert.equal((await get("/api/campaigns.csv", "nobody")).status, 401);
+  assert.equal((await get("/signin", "nobody")).status, 200);
+  assert.equal((await get("/styles.css", "nobody")).status, 200);
+});
+
+test("a tampered or signed-out cookie is not a session", async () => {
+  const forged = cookies.viewer.replace(/.$/, (c) => (c === "A" ? "B" : "A"));
+  assert.equal((await fetch(`${base}/api/me`, { headers: { cookie: forged } })).status, 401);
+  const out = await get("/api/signout", "admin", { method: "POST" });
+  assert.equal(out.status, 303);
+  assert.match(out.headers.get("set-cookie"), /^session=; .*Max-Age=0/);
+});
+
+test("viewers cannot open Settings; admins can read and save them", async () => {
+  assert.equal((await get("/api/settings", "viewer")).status, 403);
+  assert.equal((await get("/api/settings", "viewer", { method: "PUT", headers: { "content-type": "application/json" }, body: "{}" })).status, 403);
+  const page = await get("/settings", "viewer");
+  assert.equal(page.status, 403);
+  assert.match(await page.text(), /admin role/);
+
+  assert.equal((await get("/settings")).headers.get("location"), "/#/settings");
+  assert.equal((await get("/api/settings")).status, 200);
+  const put = (body) => get("/api/settings", "admin", { method: "PUT", headers: { "content-type": "application/json" }, body });
+  const saved = await put(JSON.stringify({ org: "Demo org", currency: "USD", budget: "5000" }));
+  assert.equal(saved.status, 200);
+  assert.deepEqual(await saved.json(), { org: "Demo org", currency: "USD", budget: 5000 });
+  assert.equal((await put('{"org":"x","currency":"EUR","budget":1}')).status, 400);
+  assert.equal((await put("not json")).status, 400);
+  assert.equal((await get("/api/me", "viewer").then((r) => r.json())).role, "viewer");
 });
 
 test("campaign CSV export applies filter and sort, and escapes cells", async () => {
@@ -53,10 +126,12 @@ test("campaign CSV export applies filter and sort, and escapes cells", async () 
     ],
     users: [],
   };
-  const app = createApp(data);
+  const app = createApp(data, { secret: "test-secret" });
   await new Promise((ok) => app.listen(0, ok));
   try {
-    const res = await fetch(`http://localhost:${app.address().port}/api/campaigns.csv?platform=Meta&sort=spend&dir=asc`);
+    const res = await fetch(`http://localhost:${app.address().port}/api/campaigns.csv?platform=Meta&sort=spend&dir=asc`, {
+      headers: { cookie: cookies.viewer },
+    });
     assert.equal(res.status, 200);
     assert.match(res.headers.get("content-type"), /^text\/csv/);
     assert.match(res.headers.get("content-disposition"), /^attachment; filename="campaigns-30d\.csv"$/);

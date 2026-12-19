@@ -16,6 +16,10 @@
         <a href="#/users" data-route="users">Users</a>
         <a href="#/settings" data-route="settings">Settings</a>
       </nav>
+      <div class="who" id="who" hidden>
+        <div><span id="who-name"></span> <span class="role" id="who-role"></span></div>
+        <form method="post" action="/api/signout"><button class="btn ghost">Sign out</button></form>
+      </div>
       <p class="nav-foot">Fake data. Replace <code>src/data.mjs</code> with your API.</p>
     </aside>
     <div class="main">
