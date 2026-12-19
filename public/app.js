@@ -114,6 +114,7 @@ const pages = {
           <select id="platform" aria-label="Platform">
             ${["", "Meta", "TikTok", "Google", "YouTube"].map((p) => `<option value="${p}" ${p === t.platform ? "selected" : ""}>${p || "All platforms"}</option>`).join("")}
           </select>
+          <a class="btn ghost" id="export" href="/api/campaigns.csv?${new URLSearchParams({ days: state.days, q: t.q, platform: t.platform, sort: t.sort, dir: t.dir })}" download>Export CSV</a>
         </div>
         ${campaignRows(data.items, true)}
         <div class="pager">

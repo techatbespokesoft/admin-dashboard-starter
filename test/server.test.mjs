@@ -38,3 +38,35 @@ test("unknown API paths are 404 and path traversal is refused", async () => {
   const res = await fetch(`${base}/..%2fpackage.json`);
   assert.notEqual(res.status, 200);
 });
+
+test("campaign CSV export applies filter and sort, and escapes cells", async () => {
+  const data = {
+    campaigns: [
+      { id: "C1", name: 'Launch, "wave"', platform: "Meta", status: "active" },
+      { id: "C2", name: "=cmd|calc", platform: "Meta", status: "paused" },
+      { id: "C3", name: "Line\nbreak", platform: "TikTok", status: "active" },
+    ],
+    daily: [
+      { date: "2027-01-31", campaign: "C1", platform: "Meta", spend: 500, impressions: 10000, clicks: 100, conversions: 5 },
+      { date: "2027-01-31", campaign: "C2", platform: "Meta", spend: 900, impressions: 20000, clicks: 50, conversions: 1 },
+      { date: "2027-01-31", campaign: "C3", platform: "TikTok", spend: 100, impressions: 1000, clicks: 10, conversions: 0 },
+    ],
+    users: [],
+  };
+  const app = createApp(data);
+  await new Promise((ok) => app.listen(0, ok));
+  try {
+    const res = await fetch(`http://localhost:${app.address().port}/api/campaigns.csv?platform=Meta&sort=spend&dir=asc`);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type"), /^text\/csv/);
+    assert.match(res.headers.get("content-disposition"), /^attachment; filename="campaigns-30d\.csv"$/);
+    const lines = (await res.text()).split("\r\n");
+    assert.equal(lines[0], "ID,Campaign,Platform,Status,Spend,Impressions,Clicks,Conversions,CTR,CPM,CPA");
+    assert.equal(lines[1], 'C1,"Launch, ""wave""",Meta,active,500,10000,100,5,0.01,50,100');
+    assert.equal(lines[2], "C2,'=cmd|calc,Meta,paused,900,20000,50,1,0.0025,45,900");
+    assert.equal(lines[3], "");
+    assert.equal(lines.length, 4);
+  } finally {
+    app.close();
+  }
+});

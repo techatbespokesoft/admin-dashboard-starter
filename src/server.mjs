@@ -5,6 +5,7 @@ import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { generate } from "./data.mjs";
 import { summary, series, byPlatform, campaignTable } from "./metrics.mjs";
+import { toCsv } from "./csv.mjs";
 
 const PUBLIC = resolve(fileURLToPath(new URL("../public", import.meta.url)));
 const TYPES = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml" };
@@ -14,18 +15,45 @@ const int = (v, d, min, max) => {
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d;
 };
 
+const CSV_COLUMNS = [
+  ["id", "ID"],
+  ["name", "Campaign"],
+  ["platform", "Platform"],
+  ["status", "Status"],
+  ["spend", "Spend", (c) => Math.round(c.spend)],
+  ["impressions", "Impressions"],
+  ["clicks", "Clicks"],
+  ["conversions", "Conversions"],
+  ["ctr", "CTR", (c) => Number(c.ctr.toFixed(6))],
+  ["cpm", "CPM", (c) => Number(c.cpm.toFixed(2))],
+  ["cpa", "CPA", (c) => Number(c.cpa.toFixed(2))],
+];
+
+/** Filter and sort parameters shared by the JSON and CSV campaign routes. */
+const tableQuery = (q) => ({
+  days: int(q.get("days"), 30, 1, 90),
+  q: q.get("q") || "",
+  platform: q.get("platform") || "",
+  sort: q.get("sort") || "spend",
+  dir: q.get("dir") || "desc",
+});
+
 export function createApp(data = generate()) {
+  const csv = {
+    "/api/campaigns.csv": (q) => {
+      const query = tableQuery(q);
+      const all = campaignTable(data.campaigns, data.daily, { ...query, page: 1, size: Math.max(1, data.campaigns.length) });
+      return { body: toCsv(all.items, CSV_COLUMNS), filename: `campaigns-${query.days}d.csv` };
+    },
+  };
+
   const routes = {
     "/api/summary": (q) => summary(data.daily, int(q.get("days"), 30, 1, 45)),
     "/api/series": (q) => series(data.daily, int(q.get("days"), 30, 1, 90)),
     "/api/platforms": (q) => byPlatform(data.daily, int(q.get("days"), 30, 1, 90)),
     "/api/campaigns": (q) =>
       campaignTable(data.campaigns, data.daily, {
-        days: int(q.get("days"), 30, 1, 90),
-        q: q.get("q") || "",
-        platform: q.get("platform") || "",
-        sort: q.get("sort") || "spend",
-        dir: q.get("dir") || "desc",
+        ...tableQuery(q),
         page: int(q.get("page"), 1, 1, 1000),
         size: int(q.get("size"), 10, 1, 100),
       }),
@@ -34,6 +62,16 @@ export function createApp(data = generate()) {
 
   return createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
+    if (csv[url.pathname] && req.method === "GET") {
+      const { body, filename } = csv[url.pathname](url.searchParams);
+      res.writeHead(200, {
+        "content-type": "text/csv; charset=utf-8",
+        "content-disposition": `attachment; filename="${filename}"`,
+        "cache-control": "no-store",
+      });
+      res.end(body);
+      return;
+    }
     if (url.pathname.startsWith("/api/")) {
       const handler = routes[url.pathname];
       if (!handler || req.method !== "GET") {
