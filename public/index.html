@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Admin dashboard</title>
   <link rel="stylesheet" href="/styles.css">
+  <script src="/theme.js"></script>
 </head>
 <body>
   <div class="shell">
@@ -39,6 +40,7 @@
           <label>To <input type="date" id="to" aria-describedby="range-error"></label>
           <p class="range-error" id="range-error" role="alert" hidden></p>
         </div>
+        <button class="btn ghost theme-toggle" type="button" data-theme-toggle aria-pressed="false">Dark theme</button>
       </header>
       <main id="view" tabindex="-1"></main>
     </div>
