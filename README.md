@@ -18,7 +18,8 @@ and searchable table, a user list and a settings form, without pulling in a fram
 - Users: role and status list.
 - Settings: form saved on the server, admin only.
 - Sign-in page with a cookie session and two roles (admin, viewer).
-- Period selector (7, 30, 45 days), remembered per browser.
+- Period presets (7, 30, 45 days) and a custom start and end date, remembered per browser.
+- Light and dark theme, following the system setting until you pick one.
 - Responsive down to 390 px with a slide-in menu. Respects reduced motion.
 - Fake data is seeded, so every run and screenshot is identical.
 
@@ -56,9 +57,35 @@ These accounts are for the demo only. The passwords are public, so replace the l
 ## CSV export
 
 The Export CSV button on the Campaigns page downloads every campaign that matches the current
-search, platform, sort and period (no pagination). The file follows RFC 4180: cells with commas,
+search, platform, sort and period or date range (no pagination). The file follows RFC 4180: cells with commas,
 quotes or line breaks are quoted, and quotes are doubled. Text cells starting with `=`, `+`, `-` or
 `@` get a leading single quote so spreadsheet apps do not run them as formulas.
+
+## Date range
+
+The top bar has period presets and two date inputs. Picking a preset fills in the dates; editing a
+date switches the selector to Custom. A range must have both dates, start on or before the end,
+fall inside the data (see `GET /api/range`) and span at most 366 days. The browser shows the
+problem next to the inputs and keeps the last valid range; the server applies the same rules and
+answers 400 with an `error` message.
+
+Every data route takes either `days` or `from` and `to` (`YYYY-MM-DD`, both included). The KPI
+changes compare with the previous window of the same length, which ends the day before `from`.
+When that window starts before the first day of data, the summary returns `comparable: false`
+and null deltas instead of a change against a partial window.
+
+## Themes
+
+`public/styles.css` defines every colour as a custom property in `:root` (light) and overrides the
+same names in `[data-theme="dark"]`. The palette follows bespoke-ui: ink `#122728` and signal
+green `#00ff5e`. The font stack starts with Space Grotesk, used when it is installed or when you
+self-host it with `@font-face`, and falls back to the system font.
+
+`public/theme.js` runs in the page head on the dashboard, sign-in and 403 pages. It applies the
+theme saved under `theme` in `localStorage`, or the `prefers-color-scheme` setting when nothing is
+saved, and wires every `[data-theme-toggle]` button. `test/contrast.test.mjs` reads the tokens and
+fails if any text and background pair drops below 4.5:1 in either theme, so run `npm test` after
+changing a colour.
 
 ## API
 
@@ -66,11 +93,12 @@ All routes except sign-in need a session cookie.
 
 | Endpoint | Query | Returns |
 |---|---|---|
-| `GET /api/summary` | `days` (1-45) | Totals for the window and the previous window, relative change |
-| `GET /api/series` | `days` (1-90) | Daily spend, clicks, impressions |
-| `GET /api/platforms` | `days` | Totals and share of spend by platform |
-| `GET /api/campaigns` | `days, q, platform, sort, dir, page, size` | Paginated campaign table |
-| `GET /api/campaigns.csv` | `days, q, platform, sort, dir` | All matching campaigns as a CSV attachment |
+| `GET /api/range` | | First and last date of the data, longest custom span (`maxDays`) |
+| `GET /api/summary` | `days` (1-45) or `from, to` | Totals for the window and the previous window, relative change |
+| `GET /api/series` | `days` (1-90) or `from, to` | Daily spend, clicks, impressions |
+| `GET /api/platforms` | `days` or `from, to` | Totals and share of spend by platform |
+| `GET /api/campaigns` | `days` or `from, to`; `q, platform, sort, dir, page, size` | Paginated campaign table |
+| `GET /api/campaigns.csv` | `days` or `from, to`; `q, platform, sort, dir` | All matching campaigns as a CSV attachment |
 | `GET /api/users` | | User list |
 | `GET /api/me` | | Signed-in user: username, name, role |
 | `GET /api/settings` | | Workspace settings (admin) |
@@ -84,6 +112,7 @@ Example:
 curl -c jar -d username=admin -d password=admin-demo http://localhost:5173/api/signin
 curl -b jar "http://localhost:5173/api/campaigns?q=search&sort=cpm&dir=asc&size=5"
 curl -b jar -OJ "http://localhost:5173/api/campaigns.csv?platform=Meta&sort=spend"
+curl -b jar "http://localhost:5173/api/summary?from=2027-01-01&to=2027-01-15"
 ```
 
 ## Use your own data
@@ -102,5 +131,7 @@ npm test
 
 ## Roadmap
 
-- Date range picker with custom start and end.
-- Dark theme using the same tokens.
+- Optional Postgres adapter: read `campaigns`, `daily` and `users` from a database when
+  `DATABASE_URL` is set, keeping the fake data as the default.
+- Audit log page for admins: who signed in and who changed Settings, kept in memory like the
+  settings, with the same CSV export.
