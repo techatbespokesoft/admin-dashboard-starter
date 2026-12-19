@@ -13,9 +13,11 @@ and searchable table, a user list and a settings form, without pulling in a fram
 
 - Overview: four KPIs with period-over-period change, daily spend chart with hover readout, spend by
   platform, top campaigns.
-- Campaigns: search, platform filter, column sort, pagination (server side).
+- Campaigns: search, platform filter, column sort, pagination (server side), CSV export of the
+  current view.
 - Users: role and status list.
-- Settings: form saved to `localStorage`.
+- Settings: form saved on the server, admin only.
+- Sign-in page with a cookie session and two roles (admin, viewer).
 - Period selector (7, 30, 45 days), remembered per browser.
 - Responsive down to 390 px with a slide-in menu. Respects reduced motion.
 - Fake data is seeded, so every run and screenshot is identical.
@@ -31,9 +33,36 @@ npm install   # dev tools only; the app has no runtime dependencies
 npm start
 ```
 
-Open `http://localhost:5173/`. Set `PORT` to change the port.
+Open `http://localhost:5173/` and sign in with a demo account. Set `PORT` to change the port.
+
+## Sign-in and roles
+
+| Username | Password | Role |
+|---|---|---|
+| `admin` | `admin-demo` | admin: every page, can read and save Settings |
+| `viewer` | `viewer-demo` | viewer: every page except Settings |
+
+These accounts are for the demo only. The passwords are public, so replace the list in
+`src/auth.mjs` (or load users from your own store) before you put the app anywhere real.
+
+- Passwords are hashed with scrypt; plain passwords are not kept after startup.
+- The session is an HMAC-SHA256 signed cookie (`session`, HttpOnly, SameSite=Lax, 8 hours).
+- Set `SESSION_SECRET` to a long random string to keep sessions across restarts. Without it the
+  server picks a random secret per process, so everyone is signed out on restart.
+- Behind HTTPS, add `Secure` to the cookie in `sessionCookie()`.
+- Unauthenticated page requests redirect to `/signin`; API requests return 401.
+- Viewers get 403 from `/api/settings` and `/settings`, and the Settings link is hidden for them.
+
+## CSV export
+
+The Export CSV button on the Campaigns page downloads every campaign that matches the current
+search, platform, sort and period (no pagination). The file follows RFC 4180: cells with commas,
+quotes or line breaks are quoted, and quotes are doubled. Text cells starting with `=`, `+`, `-` or
+`@` get a leading single quote so spreadsheet apps do not run them as formulas.
 
 ## API
+
+All routes except sign-in need a session cookie.
 
 | Endpoint | Query | Returns |
 |---|---|---|
@@ -41,12 +70,20 @@ Open `http://localhost:5173/`. Set `PORT` to change the port.
 | `GET /api/series` | `days` (1-90) | Daily spend, clicks, impressions |
 | `GET /api/platforms` | `days` | Totals and share of spend by platform |
 | `GET /api/campaigns` | `days, q, platform, sort, dir, page, size` | Paginated campaign table |
+| `GET /api/campaigns.csv` | `days, q, platform, sort, dir` | All matching campaigns as a CSV attachment |
 | `GET /api/users` | | User list |
+| `GET /api/me` | | Signed-in user: username, name, role |
+| `GET /api/settings` | | Workspace settings (admin) |
+| `PUT /api/settings` | JSON `org, currency, budget` | Saves and returns the settings (admin) |
+| `POST /api/signin` | form `username, password, next` | Sets the session cookie, redirects to `next` |
+| `POST /api/signout` | | Clears the cookie, redirects to `/signin` |
 
 Example:
 
 ```bash
-curl "http://localhost:5173/api/campaigns?q=search&sort=cpm&dir=asc&size=5"
+curl -c jar -d username=admin -d password=admin-demo http://localhost:5173/api/signin
+curl -b jar "http://localhost:5173/api/campaigns?q=search&sort=cpm&dir=asc&size=5"
+curl -b jar -OJ "http://localhost:5173/api/campaigns.csv?platform=Meta&sort=spend"
 ```
 
 ## Use your own data
@@ -65,8 +102,5 @@ npm test
 
 ## Roadmap
 
-- Sign-in page and role-based route guard.
-- CSV export for the campaign table.
 - Date range picker with custom start and end.
-- Optional Postgres adapter for `src/data.mjs`.
 - Dark theme using the same tokens.

@@ -1,6 +1,6 @@
 {
   "name": "admin-dashboard-starter",
-  "version": "0.1.0",
+  "version": "1.2.0",
   "description": "Admin dashboard template: vanilla JS, Node mock API, deterministic fake data",
   "type": "module",
   "license": "MIT",
