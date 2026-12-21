@@ -5,6 +5,29 @@ versioning.
 
 ## Unreleased
 
+## [1.4.0] - 2026-12-21
+
+### Added
+
+- Security headers on every response: Content-Security-Policy (same-origin scripts and styles,
+  no `unsafe-inline`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: same-origin`, `X-Frame-Options: DENY`, `Permissions-Policy` and
+  `Cross-Origin-Opener-Policy: same-origin`.
+- `src/http.mjs`: body reader with a 1 MB limit (413 past it), header list and key guard.
+- UI smoke test (`npm run smoke:ui`, Playwright): every page as admin and viewer at 390 and
+  1440 px in light and dark; fails on page or console errors, HTTP 5xx, `NaN` or `undefined` on
+  screen, or horizontal overflow. Runs as its own CI job.
+
+### Changed
+
+- Malformed JSON and JSON bodies that are not an object answer 400.
+- `__proto__`, `constructor` and `prototype` are refused with 400 as body keys (JSON and form)
+  and as `sort`, `platform` or `dir` values; cookies with those names are ignored.
+- Unknown errors are logged on the server and return `{"error":"internal error"}` with no
+  stack trace. `createApp()` takes a `log` option.
+- The platform bars set their width through the CSSOM instead of a style attribute.
+- The client router only runs its own page names, so `#/constructor` opens the overview.
+
 ## [1.3.0] - 2026-12-19
 
 ### Added

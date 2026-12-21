@@ -87,6 +87,24 @@ saved, and wires every `[data-theme-toggle]` button. `test/contrast.test.mjs` re
 fails if any text and background pair drops below 4.5:1 in either theme, so run `npm test` after
 changing a colour.
 
+## Security
+
+The server hardens every request without extra dependencies (`src/http.mjs`):
+
+- Headers on every response: a Content-Security-Policy that allows only same-origin scripts,
+  styles, images, fonts and fetches, with no `unsafe-inline` and `frame-ancestors 'none'`;
+  `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `X-Frame-Options: DENY`,
+  `Permissions-Policy` (camera, microphone, geolocation, payment, USB off) and
+  `Cross-Origin-Opener-Policy: same-origin`. Pages carry no inline script, style element or style
+  attribute; set styles from JavaScript through `element.style` if you add any.
+- Request bodies are read up to 1 MB; larger bodies get 413. Malformed JSON, or JSON that is not
+  an object, gets 400.
+- `__proto__`, `constructor` and `prototype` are refused with 400 as body keys and as filter
+  values (`sort`, `platform`, `dir`). Use `safeKey()` for any new input that becomes an object
+  key or lookup.
+- Unknown errors are logged with `createApp(data, { log })` (default `console.error`) and the
+  client gets `{"error":"internal error"}` with status 500, never a stack trace.
+
 ## API
 
 All routes except sign-in need a session cookie.
@@ -127,7 +145,14 @@ clicks, conversions`.
 ```bash
 npm run lint
 npm test
+npm run smoke:ui   # UI smoke test, needs Chromium: npx playwright install chromium
 ```
+
+The UI smoke test starts the server on a free port, signs in as admin and as viewer, and opens
+every page (sign-in, overview, campaigns, users, settings, 403) at 390 and 1440 px in light and
+dark. It fails on page errors, console errors (including Content-Security-Policy violations),
+HTTP 5xx, `NaN` or `undefined` in the page text, or horizontal overflow. CI runs it in its own
+job.
 
 ## Roadmap
 
