@@ -54,9 +54,10 @@ export function parseCookies(header = "") {
   const out = {};
   for (const part of header.split(";")) {
     const i = part.indexOf("=");
-    if (i <= 0) continue;
+    const name = part.slice(0, i).trim();
+    if (i <= 0 || name === "__proto__" || name === "constructor" || name === "prototype") continue;
     try {
-      out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+      out[name] = decodeURIComponent(part.slice(i + 1).trim());
     } catch {
       // ignore malformed values
     }

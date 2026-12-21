@@ -171,10 +171,12 @@ const pages = {
       <section class="split">
         <div class="card"><h2>Daily spend</h2><div class="chart" id="chart">${lineChart(series)}</div></div>
         <div class="card"><h2>Spend by platform</h2><div class="bars">
-          ${platforms.map((p) => `<div class="bar-row"><div class="meta"><span>${esc(p.platform)}</span><span>${fmt.compact(p.spend)} · ${(p.share * 100).toFixed(0)}%</span></div><div class="bar-track"><div class="bar-fill" style="width:${(p.share * 100).toFixed(1)}%"></div></div></div>`).join("")}
+          ${platforms.map((p) => `<div class="bar-row"><div class="meta"><span>${esc(p.platform)}</span><span>${fmt.compact(p.spend)} · ${(p.share * 100).toFixed(0)}%</span></div><div class="bar-track"><div class="bar-fill" data-share="${(p.share * 100).toFixed(1)}"></div></div></div>`).join("")}
         </div></div>
       </section>
       <section class="card"><h2>Top campaigns</h2>${campaignRows(top.items, false)}</section>`;
+    // Widths are set through the CSSOM: the Content-Security-Policy blocks style attributes.
+    for (const bar of view.querySelectorAll(".bar-fill")) bar.style.width = `${bar.dataset.share}%`;
     bindChart($("#chart"), series);
   },
 
@@ -286,7 +288,7 @@ function campaignRows(items, sortable) {
 
 async function render() {
   const route = (location.hash.replace("#/", "") || "overview").split("?")[0];
-  const page = pages[route] ? route : "overview";
+  const page = Object.hasOwn(pages, route) ? route : "overview";
   document.querySelectorAll("[data-route]").forEach((a) => (a.dataset.route === page ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   $("#title").textContent = page[0].toUpperCase() + page.slice(1);
   $(".range").hidden = page === "users" || page === "settings";

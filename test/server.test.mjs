@@ -199,3 +199,93 @@ test("a range longer than the maximum span is refused", async () => {
     app.close();
   }
 });
+
+test("every response carries the security headers", async () => {
+  for (const [path, as] of [["/", "admin"], ["/api/summary", "admin"], ["/signin", "nobody"], ["/api/summary", "nobody"], ["/settings", "viewer"], ["/api/nope", "admin"]]) {
+    const res = await get(path, as);
+    const csp = res.headers.get("content-security-policy");
+    assert.match(csp, /default-src 'none'/, path);
+    assert.match(csp, /script-src 'self'(;|$)/, path);
+    assert.match(csp, /frame-ancestors 'none'/, path);
+    assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval/, path);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff", path);
+    assert.equal(res.headers.get("x-frame-options"), "DENY", path);
+    assert.equal(res.headers.get("referrer-policy"), "same-origin", path);
+    assert.equal(res.headers.get("cross-origin-opener-policy"), "same-origin", path);
+    assert.match(res.headers.get("permissions-policy"), /camera=\(\)/, path);
+  }
+});
+
+test("pages have no inline script or style attribute that the policy would block", async () => {
+  for (const [path, as] of [["/", "admin"], ["/signin", "nobody"], ["/settings", "viewer"]]) {
+    const html = await (await get(path, as)).text();
+    assert.doesNotMatch(html, /<script(?![^>]*\ssrc=)[^>]*>/, path);
+    assert.doesNotMatch(html, /\sstyle=|<style|\son[a-z]+=/i, path);
+  }
+});
+
+const putSettings = (body, headers = {}) =>
+  get("/api/settings", "admin", { method: "PUT", headers: { "content-type": "application/json", ...headers }, body });
+
+test("a body over 1 MB is refused with 413", async () => {
+  const big = JSON.stringify({ org: "x".repeat(1024 * 1024), currency: "USD", budget: 1 });
+  const res = await putSettings(big);
+  assert.equal(res.status, 413);
+  assert.deepEqual(await res.json(), { error: "body too large" });
+  const ok = await putSettings(JSON.stringify({ org: "Demo org", currency: "USD", budget: 1, note: "y".repeat(1000) }));
+  assert.equal(ok.status, 200);
+});
+
+test("malformed JSON answers 400, never 500", async () => {
+  for (const body of ["not json", "{", '{"org":', "", "null", "[]", '"text"', "42"]) {
+    const res = await putSettings(body);
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assert.match((await res.json()).error, /JSON/);
+  }
+});
+
+test("prototype keys are rejected in bodies and filters", async () => {
+  for (const body of ['{"__proto__":{"role":"admin"},"org":"x","currency":"USD","budget":1}', '{"constructor":{"prototype":{"x":1}}}', '{"org":"x","nested":{"prototype":1}}']) {
+    const res = await putSettings(body);
+    assert.equal(res.status, 400, body);
+    assert.match((await res.json()).error, /not allowed/);
+  }
+  const form = await fetch(`${base}/api/signin`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: "username=admin&password=admin-demo&__proto__=x",
+    redirect: "manual",
+  });
+  assert.equal(form.status, 400);
+  for (const key of ["__proto__", "constructor", "prototype"]) {
+    for (const param of ["sort", "platform", "dir"]) {
+      assert.equal((await get(`/api/campaigns?${param}=${key}`)).status, 400, `${param}=${key}`);
+      assert.equal((await get(`/api/campaigns.csv?${param}=${key}`)).status, 400, `csv ${param}=${key}`);
+    }
+  }
+  assert.equal(({}).polluted, undefined);
+  assert.equal((await get("/api/settings").then((r) => r.json())).role, undefined);
+});
+
+test("unknown errors return a generic 500 without a stack trace", async () => {
+  const data = generate({ days: 10, campaigns: 2, users: 1 });
+  Object.defineProperty(data, "users", {
+    get() {
+      throw new Error("database password rejected at /srv/app/db.mjs:12");
+    },
+  });
+  const logged = [];
+  const app = createApp(data, { secret: "test-secret", log: (err) => logged.push(err) });
+  await new Promise((ok) => app.listen(0, ok));
+  try {
+    const res = await fetch(`http://localhost:${app.address().port}/api/users`, { headers: { cookie: cookies.admin } });
+    assert.equal(res.status, 500);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+    const text = await res.text();
+    assert.deepEqual(JSON.parse(text), { error: "internal error" });
+    assert.doesNotMatch(text, /password|\/srv|\.mjs|at /);
+    assert.equal(logged.length, 1);
+  } finally {
+    app.close();
+  }
+});

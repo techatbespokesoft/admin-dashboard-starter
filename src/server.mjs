@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { generate } from "./data.mjs";
 import { summary, series, byPlatform, campaignTable, checkRange, firstDate, lastDate } from "./metrics.mjs";
 import { toCsv } from "./csv.mjs";
+import { HttpError, SECURITY_HEADERS, readBody, safeKey } from "./http.mjs";
 import { COOKIE, demoUsers, parseCookies, readSession, safeNext, sessionCookie, sessionSecret, signSession, verifyPassword } from "./auth.mjs";
 
 const PUBLIC = resolve(fileURLToPath(new URL("../public", import.meta.url)));
@@ -37,20 +38,13 @@ export const MAX_RANGE_DAYS = 366;
 const tableQuery = (q, period) => ({
   ...period,
   q: q.get("q") || "",
-  platform: q.get("platform") || "",
-  sort: q.get("sort") || "spend",
-  dir: q.get("dir") || "desc",
+  platform: safeKey(q.get("platform") || "", "platform"),
+  sort: safeKey(q.get("sort") || "spend", "sort"),
+  dir: safeKey(q.get("dir") || "desc", "dir"),
 });
 
 const CURRENCIES = ["VND", "USD", "SGD"];
 const PUBLIC_PATHS = new Set(["/signin", "/signin.js", "/styles.css", "/theme.js"]);
-
-class HttpError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
 
 /**
  * The reporting period of a request: `from` and `to` (both, validated, 400 on bad input) or
@@ -68,25 +62,6 @@ function periodQuery(q, bounds, maxDays) {
 /** Metrics functions take a number of days or a `{from, to}` range. */
 const periodArg = (p) => (p.from ? { from: p.from, to: p.to } : p.days);
 
-async function readBody(req, limit = 16 * 1024) {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > limit) throw new HttpError(413, "body too large");
-    chunks.push(chunk);
-  }
-  const text = Buffer.concat(chunks).toString("utf8");
-  if (!/json/.test(req.headers["content-type"] || "")) return Object.fromEntries(new URLSearchParams(text));
-  try {
-    const body = JSON.parse(text);
-    if (body && typeof body === "object" && !Array.isArray(body)) return body;
-  } catch {
-    // fall through
-  }
-  throw new HttpError(400, "invalid JSON");
-}
-
 function validSettings(b) {
   const org = typeof b.org === "string" ? b.org.trim() : "";
   const budget = Number(b.budget);
@@ -98,9 +73,9 @@ function validSettings(b) {
 
 /**
  * @param {ReturnType<typeof generate>} data
- * @param {{secret?: string, users?: ReturnType<typeof demoUsers>}} options
+ * @param {{secret?: string, users?: ReturnType<typeof demoUsers>, log?: (err: unknown) => void}} options
  */
-export function createApp(data = generate(), { secret = sessionSecret(), users = demoUsers() } = {}) {
+export function createApp(data = generate(), { secret = sessionSecret(), users = demoUsers(), log = console.error } = {}) {
   let settings = { org: "Sample company", currency: "VND", budget: 150000000 };
   const findUser = (username) => users.find((u) => u.username === username) || null;
   const publicUser = (u) => ({ username: u.username, name: u.name, role: u.role });
@@ -209,10 +184,15 @@ export function createApp(data = generate(), { secret = sessionSecret(), users =
   }
 
   return createServer((req, res) => {
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value);
     handle(req, res).catch((err) => {
       if (res.headersSent) return res.end();
-      if (err instanceof HttpError) return json(res, err.status, { error: err.message });
-      console.error(err);
+      if (err instanceof HttpError) {
+        // The rest of an oversized body is not read, so the connection cannot be reused.
+        return json(res, err.status, { error: err.message }, err.status === 413 ? { connection: "close" } : {});
+      }
+      // Details go to the log only; the client gets a generic body without a stack trace.
+      log(err);
       json(res, 500, { error: "internal error" });
     });
   });
